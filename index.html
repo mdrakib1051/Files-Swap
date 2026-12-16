@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="bn">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ফাইল পাঠাও</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#d3f0de">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+Da+2:wght@500;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#d3f0de radial-gradient(#aedcc2 3px,transparent 4px) 0 0/28px 28px;color:#1c1b20;font:500 17px/1.5 "Baloo Da 2",system-ui,sans-serif;text-align:center}
+main{max-width:560px;margin:auto;padding:16px}
+h1{font-size:2.6rem;color:#8b4fc4;text-shadow:3px 3px 0 #1c1b20;margin:8px 0}
+section,.box{background:#fffdf6;border:3px solid #1c1b20;border-radius:22px;box-shadow:6px 6px 0 #f6b400;padding:16px;margin:20px 0}
+.box{display:block;background:#a9ccec;font-weight:800;cursor:pointer;padding:28px 16px}
+#qr{display:flex;justify-content:center;margin:10px}
+#code{font-size:1.5rem;font-weight:800;letter-spacing:2px}
+input[type=text]{font:inherit;width:100%;border:3px solid #1c1b20;border-radius:99px;padding:8px 16px;text-align:center}
+button,a.btn{display:inline-block;font:800 1rem "Baloo Da 2",system-ui;background:#f6b400;color:#1c1b20;border:3px solid #1c1b20;border-radius:99px;box-shadow:0 4px 0 #1c1b20;padding:6px 20px;margin-top:10px;text-decoration:none;cursor:pointer}
+#pick{position:absolute;opacity:0;width:1px;height:1px}
+#status{font-weight:800}
+li{list-style:none;background:#fffdf6;border:3px solid #1c1b20;border-radius:18px;padding:10px;margin:12px 0;overflow-wrap:anywhere}
+ul{padding:0}
+[hidden]{display:none!important}
+#langs{text-align:right}#langs button{margin:0 0 0 6px;background:#fffdf6;padding:2px 14px}#langs button[aria-pressed=true]{background:#f6b400}
+</style>
+<main>
+<div id="langs"><button data-l="en">EN</button><button data-l="bn">বাং</button></div>
+<h1 data-t="title"></h1>
+<div id="status" role="status"></div>
+<section id="pair">
+  <p data-t="scan"></p>
+  <div id="qr"></div>
+  <div><span data-t="mine"></span> <span id="code"></span></div>
+  <p data-t="enter"></p>
+  <input id="other" type="text" autocapitalize="none" autocomplete="off" aria-label="Code">
+  <button id="join" data-t="join"></button>
+</section>
+<label class="box" id="drop" hidden><span data-t="drop"></span><input id="pick" type="file" multiple></label>
+<ul id="list"></ul>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), T={
+en:{title:'File Drop',scan:'Scan this code with your other device’s camera.',mine:'Your code:',enter:'Or enter the code from your other device.',join:'Connect',drop:'Tap to choose files, or drag them here',start:'Getting ready…',wait:'Waiting for your other device…',linking:'Connecting…',ok:'Connected ✓',closed:'Disconnected. Please connect again.',error:'Something went wrong. Reload the page and try again.',failed:'Could not send',sent:'Sent ✓',save:'Save'},
+bn:{title:'ফাইল আদান-প্রদান',scan:'অন্য ডিভাইসের ক্যামেরা দিয়ে কোডটি স্ক্যান করুন।',mine:'আপনার কোড:',enter:'অথবা অন্য ডিভাইসের কোডটি লিখুন।',join:'সংযুক্ত করুন',drop:'ফাইল বেছে নিতে ট্যাপ করুন, অথবা এখানে টেনে আনুন',start:'প্রস্তুত হচ্ছে…',wait:'অন্য ডিভাইসের জন্য অপেক্ষা করা হচ্ছে…',linking:'সংযোগ হচ্ছে…',ok:'সংযুক্ত ✓',closed:'সংযোগ বিচ্ছিন্ন হয়েছে। আবার সংযুক্ত করুন।',error:'একটি সমস্যা হয়েছে। পেজটি রিলোড করে আবার চেষ্টা করুন।',failed:'পাঠানো যায়নি',sent:'পাঠানো হয়েছে ✓',save:'সংরক্ষণ করুন'}};
+let lang=navigator.language.startsWith('bn')?'bn':'en', now='start';
+try{lang=localStorage.getItem('lang')||lang}catch{}
+const t=k=>T[lang][k], say=k=>{now=k;$('status').textContent=t(k)};
+function paint(){
+  document.documentElement.lang=lang;document.title=t('title');
+  document.querySelectorAll('[data-t]').forEach(e=>e.textContent=t(e.dataset.t));
+  document.querySelectorAll('[data-l]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.l===lang));
+  say(now);
+}
+document.querySelectorAll('[data-l]').forEach(b=>b.onclick=()=>{lang=b.dataset.l;try{localStorage.setItem('lang',lang)}catch{}paint()});
+paint();
+if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+const rand=[...crypto.getRandomValues(new Uint8Array(8))].map(n=>'abcdefghjkmnpqrstuvwxyz23456789'[n%31]).join('');
+const PREFIX='fp-share-';
+let conn, incoming, queue=Promise.resolve();
+const peer=new Peer(PREFIX+rand);
+function item(text){const li=document.createElement('li');li.textContent=text;$('list').prepend(li);return li}
+peer.on('open',()=>{
+  $('code').textContent=rand;
+  new QRCode($('qr'),{text:location.href.split('#')[0]+'#'+rand,width:180,height:180});
+  say('wait');
+  const h=location.hash.slice(1);
+  if(h){history.replaceState(null,'',location.pathname);connect(h)}
+});
+peer.on('connection',c=>{ if(conn&&conn.open){c.on('open',()=>c.close());return} use(c) });
+peer.on('error',e=>say('error'));
+function connect(code){say('linking');use(peer.connect(PREFIX+code.trim().toLowerCase(),{reliable:true}))}
+$('join').onclick=()=>$('other').value.trim()&&connect($('other').value);
+function use(c){
+  conn=c;
+  c.on('open',()=>{say('ok');$('pair').hidden=true;$('drop').hidden=false});
+  c.on('close',()=>{say('closed');$('pair').hidden=false;$('drop').hidden=true;incoming=null});
+  c.on('data',receive);
+}
+function receive(d){
+  if(d&&d.meta){incoming={...d.meta,parts:[],got:0,li:item(d.meta.name)};if(!d.meta.size)finish();return}
+  if(!incoming)return;
+  incoming.parts.push(d);incoming.got+=d.byteLength;
+  incoming.li.textContent=incoming.name+' '+Math.floor(incoming.got/incoming.size*100)+'%';
+  if(incoming.got>=incoming.size)finish();
+}
+function finish(){
+  const f=incoming;incoming=null;
+  const a=document.createElement('a');
+  a.className='btn';a.textContent=t('save');a.download=f.name;
+  a.href=URL.createObjectURL(new Blob(f.parts,{type:f.type}));
+  f.li.textContent=f.name+' ';f.li.append(a);
+}
+async function send(file){
+  const c=conn, li=item(file.name);
+  c.send({meta:{name:file.name,size:file.size,type:file.type}});
+  for(let at=0;at<file.size;at+=16000){
+    while(c.open&&c.dataChannel.bufferedAmount>1e6) await new Promise(r=>setTimeout(r,20));
+    if(!c.open){li.textContent=file.name+' — '+t('failed');return}
+    c.send(await file.slice(at,at+16000).arrayBuffer());
+    li.textContent=file.name+' '+Math.floor(Math.min(at+16000,file.size)/file.size*100)+'%';
+  }
+  li.textContent=file.name+' — '+t('sent');
+}
+function add(files){for(const f of files)queue=queue.then(()=>send(f)).catch(e=>say('failed'))}
+$('pick').onchange=e=>{add([...e.target.files]);e.target.value=''};
+$('drop').ondragover=e=>e.preventDefault();
+$('drop').ondrop=e=>{e.preventDefault();add([...e.dataTransfer.files])};
+</script>
+</html>
